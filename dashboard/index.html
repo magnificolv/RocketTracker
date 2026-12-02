@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RL Tracker 4.0.2 · Overdrive</title>
+  <title>RL Tracker 4.1.0 · Overdrive</title>
   <link rel="icon" type="image/png" href="logo.png">
-  <link rel="stylesheet" href="styles.css?v=4.0.2">
+  <link rel="stylesheet" href="styles.css?v=4.1.0">
 </head>
 <body>
   <div class="bg-backdrop"></div>
@@ -17,7 +17,7 @@
         <div class="brand-text">
           <div class="brand-title">Rocket League <span class="accent">Tracker</span></div>
           <div class="brand-sub">
-            <span class="edition-pill">v4.0.2 · Overdrive</span>
+            <span class="edition-pill">v4.1.0 · Overdrive</span>
             <span id="scope-pill" class="scope-pill">Competitive Only</span>
             <span id="update-badge" class="update-pill" style="display:none" onclick="openSettings('maintenance');setTimeout(checkForUpdates,200)">Update available</span>
           </div>
@@ -49,6 +49,11 @@
           <span class="status-text" id="listener-msg">Initializing...</span>
           <span class="status-chip" id="listener-chip">IDLE</span>
         </div>
+        <button class="overlay-toggle-btn" id="btn-overlay-toggle" onclick="toggleOverlayQuick()" title="Toggle In-Game Win/Loss Overlay">
+          <span class="dot dot-off" id="overlay-btn-dot"></span>
+          <span>Overlay</span>
+          <span class="status-chip" id="overlay-btn-chip">OFF</span>
+        </button>
         <button class="icon-btn" onclick="openSettings('profile')" title="Settings">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/>
@@ -152,6 +157,7 @@
       <div class="modal-tabs">
         <button class="mtab active" data-stab="profile" onclick="switchSettingsTab('profile')">Profile &amp; Duo</button>
         <button class="mtab" data-stab="filter" onclick="switchSettingsTab('filter')">Match Filter</button>
+        <button class="mtab" data-stab="overlay" onclick="switchSettingsTab('overlay')">In-Game Overlay</button>
         <button class="mtab" data-stab="diagnostics" onclick="switchSettingsTab('diagnostics')">RL API &amp; Logs</button>
         <button class="mtab" data-stab="maintenance" onclick="switchSettingsTab('maintenance')">DB &amp; Updates</button>
       </div>
@@ -202,6 +208,85 @@
           <label class="toggle-row"><input type="checkbox" id="cfg-inc-tourney"><span>Competitive Tournaments</span></label>
           <label class="toggle-row"><input type="checkbox" id="cfg-inc-casual"><span>Casual &amp; LTMs</span></label>
           <label class="toggle-row"><input type="checkbox" id="cfg-inc-private"><span>Private Matches (online)</span></label>
+        </div>
+      </div>
+
+      <div class="stab-panel" id="stab-overlay">
+        <div class="diag-box" style="margin-bottom:12px">
+          <div class="diag-row">
+            <div>
+              <strong>Native Click-Through In-Game Overlay</strong>
+              <p class="hint-text" style="margin-top:3px">Always-on-top Win/Loss widget. Mouse clicks pass straight through to Rocket League while locked.</p>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+              <span id="ov-status-badge" class="tag">OFF</span>
+              <span id="ov-lock-badge" class="tag">CLICK-THROUGH</span>
+            </div>
+          </div>
+          <div class="actions" style="margin-top:12px">
+            <button class="btn btn-primary btn-sm" id="ov-btn-enable" onclick="toggleOverlayQuick()">Enable Overlay</button>
+            <button class="btn btn-ghost btn-sm" id="ov-btn-lock" onclick="toggleOverlayLock()">Unlock to Drag</button>
+            <button class="btn btn-ghost btn-sm" onclick="resetOverlayPosition()">Reset Position</button>
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:12px">
+          <div>
+            <label class="field-label">Counter Scope</label>
+            <select class="input" id="ov-scope" onchange="updateOverlaySetting({scope: this.value})">
+              <option value="session">Active Session</option>
+              <option value="today">Today</option>
+              <option value="overall">All-Time</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Layout Style</label>
+            <select class="input" id="ov-layout" onchange="updateOverlaySetting({layout: this.value})">
+              <option value="standard">Standard Card</option>
+              <option value="compact">Compact Pill</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Corner Position</label>
+            <select class="input" id="ov-position" onchange="updateOverlaySetting({position: this.value})">
+              <option value="top-left">Top-Left</option>
+              <option value="top-right">Top-Right</option>
+              <option value="bottom-left">Bottom-Left</option>
+              <option value="bottom-right">Bottom-Right</option>
+              <option value="custom">Custom (Dragged)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Scale (<span id="ov-scale-val">1.00x</span>)</label>
+            <div class="slider-row">
+              <input type="range" id="ov-scale" min="0.75" max="1.60" step="0.05" value="1.00" oninput="document.getElementById('ov-scale-val').textContent=Number(this.value).toFixed(2)+'x'" onchange="updateOverlaySetting({scale: Number(this.value)})">
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-bottom:12px">
+          <label class="field-label">Opacity (<span id="ov-opacity-val">88%</span>)</label>
+          <div class="slider-row">
+            <input type="range" id="ov-opacity" min="40" max="100" step="2" value="88" oninput="document.getElementById('ov-opacity-val').textContent=this.value+'%'" onchange="updateOverlaySetting({opacity: Number(this.value)/100})">
+          </div>
+        </div>
+
+        <div class="toggle-grid" style="margin-bottom:12px">
+          <label class="toggle-row"><input type="checkbox" id="ov-show-recent" onchange="updateOverlaySetting({show_recent: this.checked})"><span>Show recent W/L form strip (Standard layout)</span></label>
+          <label class="toggle-row"><input type="checkbox" id="ov-show-streak" onchange="updateOverlaySetting({show_streak: this.checked})"><span>Show win/loss streak badge (W3 / L2)</span></label>
+          <label class="toggle-row"><input type="checkbox" id="ov-only-rl" onchange="updateOverlaySetting({only_when_rl_running: this.checked})"><span>Auto-hide when Rocket League is closed</span></label>
+        </div>
+
+        <div class="overlay-tip-box" style="margin-bottom:12px">
+          <strong>Rocket League Display Mode Tip:</strong> Set Rocket League <em>Settings → Video → Display Mode</em> to <strong>Borderless</strong> (or Windowed) so the always-on-top overlay stays visible over the game. Exclusive Fullscreen blocks desktop overlays on Windows.
+        </div>
+
+        <div class="diag-box">
+          <label class="field-label">OBS / Browser Source URL (Optional)</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input class="input" id="ov-browser-url" readonly value="http://localhost:3010/overlay" style="font-size:.8rem">
+            <button class="btn btn-ghost btn-sm" onclick="copyOverlayUrl()" style="flex-shrink:0">Copy URL</button>
+          </div>
         </div>
       </div>
 
@@ -275,7 +360,7 @@
     </div>
   </div>
 
-  <script src="charts.js?v=4.0.2"></script>
-  <script src="app.js?v=4.0.2"></script>
+  <script src="charts.js?v=4.1.0"></script>
+  <script src="app.js?v=4.1.0"></script>
 </body>
 </html>

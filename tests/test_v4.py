@@ -137,7 +137,7 @@ def _player(
 
 class TestResultLogic(unittest.TestCase):
     def test_version_constants(self):
-        self.assertEqual(APP_VERSION, "4.0.2")
+        self.assertEqual(APP_VERSION, "4.1.0")
         self.assertEqual(APP_EDITION, "Overdrive")
 
     def test_classify_match_competitive_vs_practice_vs_casual(self):
@@ -505,7 +505,7 @@ class TestListenerAndEndToEnd(unittest.TestCase):
         conn.close()
 
         client = app_mod.app.test_client()
-        self.assertEqual(client.get("/api/status").get_json()["version"], "4.0.2")
+        self.assertEqual(client.get("/api/status").get_json()["version"], "4.1.0")
         self.assertIn("in_match", client.get("/api/live").get_json())
 
         # Analytics & Coach

@@ -24,6 +24,12 @@ from listener import (
     ensure_tastatsapi_ini,
     get_live_snapshot,
 )
+from overlay import (
+    DEFAULT_OVERLAY_CONFIG,
+    OverlayManager,
+    fetch_overlay_stats,
+    normalize_overlay_config,
+)
 from result_logic import (
     COMPETITIVE_PLAYLIST_IDS,
     DEFAULT_TRACKING_CONFIG,
@@ -75,6 +81,33 @@ def load_config() -> Dict[str, Any]:
 def save_config(c: Dict[str, Any]) -> None:
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         yaml.dump(c, f, sort_keys=False, allow_unicode=True)
+
+
+def _persist_overlay_config(ov: Dict[str, Any]) -> None:
+    c = load_config()
+    c["overlay"] = normalize_overlay_config(ov)
+    save_config(c)
+
+
+def get_overlay_manager() -> OverlayManager:
+    mgr = app.config.get("overlay_manager")
+    headless = bool(app.config.get("TESTING") or app.config.get("OVERLAY_HEADLESS"))
+    if mgr is None:
+        cfg = load_config()
+        ov_cfg = normalize_overlay_config(cfg.get("overlay"))
+        mgr = OverlayManager(
+            db_path=DB_PATH,
+            live_provider=get_live_snapshot,
+            initial_config=ov_cfg,
+            on_config_persist=_persist_overlay_config,
+            headless=headless,
+        )
+        app.config["overlay_manager"] = mgr
+    else:
+        mgr.db_path = DB_PATH
+        if headless and not mgr.headless:
+            mgr.headless = True
+    return mgr
 
 
 def get_db() -> sqlite3.Connection:
@@ -904,6 +937,7 @@ def player_config():
     c = load_config()
     p = c.get("player") or {}
     tr = normalize_tracking_config(c.get("tracking"))
+    ov = normalize_overlay_config(c.get("overlay"))
     if request.method == "POST":
         d = request.get_json() or {}
         new_p = {
@@ -913,10 +947,14 @@ def player_config():
             "friends": [str(f).strip() for f in d.get("friends", p.get("friends", [])) if str(f).strip()],
         }
         new_tr = normalize_tracking_config(d.get("tracking") if "tracking" in d else tr)
+        new_ov = normalize_overlay_config(d.get("overlay") if "overlay" in d else ov)
         c["player"] = new_p
         c["tracking"] = new_tr
+        c["overlay"] = new_ov
         save_config(c)
-        return jsonify({**new_p, "tracking": new_tr})
+        if "overlay" in d:
+            get_overlay_manager().apply_config(new_ov)
+        return jsonify({**new_p, "tracking": new_tr, "overlay": new_ov})
 
     return jsonify(
         {
@@ -925,8 +963,56 @@ def player_config():
             "primary_ids": p.get("primary_ids", []),
             "friends": p.get("friends", []),
             "tracking": tr,
+            "overlay": ov,
         }
     )
+
+
+@app.route("/overlay")
+def overlay_page():
+    return send_from_directory(str(STATIC_DIR), "overlay.html")
+
+
+@app.route("/api/overlay/data")
+def overlay_data():
+    c = load_config()
+    ov = normalize_overlay_config(c.get("overlay"))
+    req_scope = (request.args.get("scope") or "").strip().lower()
+    scope = req_scope if req_scope in ("session", "today", "overall") else ov["scope"]
+    stats = fetch_overlay_stats(DB_PATH, scope, get_live_snapshot())
+    return jsonify({**stats, "config": ov})
+
+
+@app.route("/api/overlay/state")
+def overlay_state():
+    c = load_config()
+    ov = normalize_overlay_config(c.get("overlay"))
+    port = int((c.get("app") or {}).get("port", 3010))
+    mgr = get_overlay_manager()
+    st = mgr.get_status()
+    return jsonify({**st, "config": ov, "browser_url": f"http://localhost:{port}/overlay"})
+
+
+@app.route("/api/overlay/control", methods=["POST"])
+def overlay_control():
+    d = request.get_json() or {}
+    c = load_config()
+    merged = normalize_overlay_config(c.get("overlay"))
+    if d.get("reset_position"):
+        merged["position"] = DEFAULT_OVERLAY_CONFIG["position"]
+        merged["x"] = DEFAULT_OVERLAY_CONFIG["x"]
+        merged["y"] = DEFAULT_OVERLAY_CONFIG["y"]
+    for key in DEFAULT_OVERLAY_CONFIG:
+        if key in d:
+            merged[key] = d[key]
+    new_ov = normalize_overlay_config(merged)
+    c["overlay"] = new_ov
+    save_config(c)
+    mgr = get_overlay_manager()
+    mgr.apply_config(new_ov)
+    port = int((c.get("app") or {}).get("port", 3010))
+    st = mgr.get_status()
+    return jsonify({**st, "config": new_ov, "browser_url": f"http://localhost:{port}/overlay"})
 
 
 @app.route("/api/status")
@@ -1254,6 +1340,12 @@ def quit_tracker():
     ev = app.config.get("listener_stop_event")
     if ev:
         ev.set()
+    mgr = app.config.get("overlay_manager")
+    if mgr is not None:
+        try:
+            mgr.stop()
+        except Exception:
+            pass
     app.config["_should_exit"] = True
     t = _th.Timer(0.3, lambda: _os._exit(0))
     t.daemon = False

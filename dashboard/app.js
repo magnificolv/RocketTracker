@@ -12,6 +12,7 @@ let olderMatchesOffset = 0;
 let lastSeenRecordedMatchId = null;
 let confirmResolver = null;
 let livePollTimer = null;
+let overlayStateCache = null;
 
 function esc(v) {
   return String(v ?? '').replace(/[&<>"']/g, c => ({
@@ -369,6 +370,9 @@ async function pollLiveOnce() {
         loadActiveSession();
       }
       lastSeenRecordedMatchId = s.last_recorded_match_id;
+    }
+    if (overlayStateCache?.config?.enabled && !overlayStateCache?.config?.locked) {
+      loadOverlayState();
     }
   } catch (e) {
     updateListenerBarFromLive({ connection_state: 'stopped', message: 'Server offline' });
@@ -1112,6 +1116,7 @@ function switchSettingsTab(tab) {
   document.querySelectorAll('.mtab').forEach(b => b.classList.toggle('active', b.dataset.stab === tab));
   document.querySelectorAll('.stab-panel').forEach(p => p.classList.toggle('active', p.id === 'stab-' + tab));
   if (tab === 'diagnostics') loadDiagnostics();
+  if (tab === 'overlay') loadOverlayState();
 }
 
 function updateFilterVisibility() {
@@ -1145,6 +1150,7 @@ async function openSettings(tab = 'profile') {
     document.getElementById('cfg-inc-private').checked = Boolean(tr.include_private);
     updateFilterVisibility();
   } catch (e) {}
+  loadOverlayState();
   loadDiagnostics();
 }
 
@@ -1356,9 +1362,131 @@ document.addEventListener('keydown', e => {
     closeSettings();
   }
 });
+// ===== IN-GAME OVERLAY CONTROLS =====
+function syncOverlayControls(st) {
+  if (!st) return;
+  overlayStateCache = st;
+  const cfg = st.config || {};
+  const enabled = Boolean(cfg.enabled);
+  const locked = cfg.locked !== false;
+
+  const btn = document.getElementById('btn-overlay-toggle');
+  const dot = document.getElementById('overlay-btn-dot');
+  const chip = document.getElementById('overlay-btn-chip');
+  if (btn && dot && chip) {
+    btn.classList.toggle('is-on', enabled);
+    btn.classList.toggle('is-unlocked', enabled && !locked);
+    dot.className = 'dot ' + (enabled ? (locked ? 'dot-live' : 'dot-connecting') : 'dot-off');
+    chip.textContent = enabled ? (locked ? 'ON' : 'DRAG') : 'OFF';
+  }
+
+  const sBadge = document.getElementById('ov-status-badge');
+  const lBadge = document.getElementById('ov-lock-badge');
+  const enBtn = document.getElementById('ov-btn-enable');
+  const lkBtn = document.getElementById('ov-btn-lock');
+  if (sBadge) {
+    sBadge.textContent = enabled ? 'ACTIVE' : 'OFF';
+    sBadge.className = 'tag ' + (enabled ? 'live' : '');
+  }
+  if (lBadge) {
+    lBadge.textContent = locked ? 'CLICK-THROUGH' : 'DRAG MODE';
+    lBadge.className = 'tag ' + (locked ? '' : 'warn');
+  }
+  if (enBtn) {
+    enBtn.textContent = enabled ? 'Disable Overlay' : 'Enable Overlay';
+    enBtn.className = 'btn btn-sm ' + (enabled ? 'btn-danger' : 'btn-primary');
+  }
+  if (lkBtn) {
+    lkBtn.textContent = locked ? 'Unlock to Drag' : 'Lock Click-Through';
+  }
+
+  const scopeEl = document.getElementById('ov-scope');
+  if (scopeEl && cfg.scope) scopeEl.value = cfg.scope;
+  const layoutEl = document.getElementById('ov-layout');
+  if (layoutEl && cfg.layout) layoutEl.value = cfg.layout;
+  const posEl = document.getElementById('ov-position');
+  if (posEl && cfg.position) posEl.value = cfg.position;
+
+  const scaleVal = Number(cfg.scale ?? 1.0);
+  const scaleEl = document.getElementById('ov-scale');
+  const scaleTxt = document.getElementById('ov-scale-val');
+  if (scaleEl) scaleEl.value = scaleVal.toFixed(2);
+  if (scaleTxt) scaleTxt.textContent = scaleVal.toFixed(2) + 'x';
+
+  const opPct = Math.round(Number(cfg.opacity ?? 0.88) * 100);
+  const opEl = document.getElementById('ov-opacity');
+  const opTxt = document.getElementById('ov-opacity-val');
+  if (opEl) opEl.value = String(opPct);
+  if (opTxt) opTxt.textContent = opPct + '%';
+
+  const recEl = document.getElementById('ov-show-recent');
+  if (recEl) recEl.checked = cfg.show_recent !== false;
+  const stEl = document.getElementById('ov-show-streak');
+  if (stEl) stEl.checked = cfg.show_streak !== false;
+  const rlEl = document.getElementById('ov-only-rl');
+  if (rlEl) rlEl.checked = Boolean(cfg.only_when_rl_running);
+
+  const urlEl = document.getElementById('ov-browser-url');
+  if (urlEl && st.browser_url) urlEl.value = st.browser_url;
+}
+
+async function loadOverlayState() {
+  try {
+    const st = await api('/api/overlay/state');
+    syncOverlayControls(st);
+  } catch (e) {}
+}
+
+async function updateOverlaySetting(patch) {
+  try {
+    const st = await api('/api/overlay/control', {
+      method: 'POST',
+      body: JSON.stringify(patch || {}),
+    });
+    syncOverlayControls(st);
+    if (st.error) showToast('Overlay warning: ' + st.error);
+    return st;
+  } catch (e) {
+    showToast('Overlay error: ' + e.message);
+    return null;
+  }
+}
+
+async function toggleOverlayQuick() {
+  const current = overlayStateCache?.config?.enabled ?? false;
+  const st = await updateOverlaySetting({ enabled: !current });
+  if (st) showToast(st.config?.enabled ? 'In-game overlay enabled' : 'In-game overlay hidden');
+}
+
+async function toggleOverlayLock() {
+  const locked = overlayStateCache?.config?.locked !== false;
+  const st = await updateOverlaySetting({ locked: !locked, enabled: true });
+  if (st) {
+    showToast(st.config?.locked ? 'Overlay locked (click-through)' : 'Drag overlay to position, then right-click it to lock');
+  }
+}
+
+async function resetOverlayPosition() {
+  const st = await updateOverlaySetting({ reset_position: true });
+  if (st) showToast('Overlay position reset to Top-Left');
+}
+
+async function copyOverlayUrl() {
+  const el = document.getElementById('ov-browser-url');
+  const url = el ? el.value : (location.origin + '/overlay');
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Overlay URL copied for OBS!');
+  } catch (e) {
+    if (el) { el.select(); document.execCommand('copy'); }
+    showToast('Overlay URL selected');
+  }
+}
+
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     pollLiveOnce();
+    loadOverlayState();
     scheduleLivePoll();
   }
 });
@@ -1366,6 +1494,7 @@ document.addEventListener('visibilitychange', () => {
 // Boot
 loadActiveSession();
 pollLiveOnce();
+loadOverlayState();
 scheduleLivePoll();
 silentUpdateCheck();
 (async () => {

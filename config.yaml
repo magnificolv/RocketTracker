@@ -18,3 +18,17 @@ tracking:
   include_tournaments: true
   include_casual: false
   include_private: false
+
+overlay:
+  enabled: false
+  locked: true
+  scope: session
+  layout: standard
+  position: top-left
+  x: 20
+  y: 20
+  opacity: 0.88
+  scale: 1.0
+  only_when_rl_running: false
+  show_recent: true
+  show_streak: true

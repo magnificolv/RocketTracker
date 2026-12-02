@@ -33,8 +33,9 @@ os.chdir(str(BASE_DIR))
 sys.path.insert(0, str(BASE_DIR))
 
 from version import APP_EDITION, APP_VERSION
-from app import app, init_db
+from app import app, get_overlay_manager, init_db
 from listener import ensure_default_statsapi_ini, ensure_tastatsapi_ini, run_listener
+from overlay import normalize_overlay_config
 
 
 def main():
@@ -75,6 +76,12 @@ def main():
     app.config["listener_thread"] = listener_thread
     app.config["listener_stop_event"] = stop_event
 
+    ov_cfg = normalize_overlay_config(config.get("overlay"))
+    overlay_mgr = get_overlay_manager()
+    overlay_mgr.apply_config(ov_cfg)
+    if ov_cfg["enabled"]:
+        print(f"  In-Game Overlay enabled ({ov_cfg['scope']}, {ov_cfg['layout']})")
+
     port = int((config.get("app") or {}).get("port", 3010))
     if "--no-browser" not in sys.argv[1:]:
         def open_browser():
@@ -95,7 +102,9 @@ def main():
 
     if app.config.get("_should_exit"):
         print("Shutting down via /api/quit...")
+        overlay_mgr.stop()
         os._exit(0)
+    overlay_mgr.stop()
     stop_event.set()
     print("Shutting down...")
 

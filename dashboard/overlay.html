@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RL Tracker Overlay</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: transparent !important;
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      font-variant-numeric: tabular-nums;
+      color: #f1f5f9;
+      overflow: hidden;
+      user-select: none;
+    }
+    .wrap {
+      padding: 8px;
+      display: inline-block;
+    }
+    .ov-card {
+      position: relative;
+      width: 240px;
+      padding: 10px 13px 10px;
+      border-radius: 14px;
+      background: rgba(9, 15, 30, 0.90);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+    .ov-card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, #38bdf8, #22d3ee 50%, #fb923c);
+    }
+    .ov-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .ov-scope {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      color: #94a3b8;
+      text-transform: uppercase;
+    }
+    .ov-scope.live { color: #22d3ee; }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #64748b;
+      flex-shrink: 0;
+    }
+    .dot.conn { background: #22c55e; box-shadow: 0 0 8px rgba(34, 197, 94, 0.7); }
+    .dot.match { background: #22d3ee; box-shadow: 0 0 8px rgba(34, 211, 238, 0.8); }
+    .ov-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .ov-streak {
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+    }
+    .ov-streak.win { color: #22c55e; background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.5); }
+    .ov-streak.loss { color: #ef4444; background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.5); }
+    .ov-wr {
+      font-size: 12px;
+      font-weight: 800;
+      color: #f1f5f9;
+    }
+    .ov-wr.muted { color: #94a3b8; }
+    .ov-main {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 7px;
+    }
+    .ov-score {
+      font-size: 27px;
+      font-weight: 900;
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+    }
+    .ov-w { color: #22c55e; }
+    .ov-dash { color: #94a3b8; font-weight: 700; }
+    .ov-l { color: #ef4444; }
+    .ov-games {
+      font-size: 11px;
+      font-weight: 700;
+      color: #94a3b8;
+    }
+    .ov-strip {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 4px;
+    }
+    .ov-bar {
+      height: 6px;
+      border-radius: 3px;
+      background: rgba(148, 163, 184, 0.22);
+    }
+    .ov-bar.win { background: #22c55e; }
+    .ov-bar.loss { background: #ef4444; }
+    .ov-bar.draw { background: #94a3b8; }
+
+    /* Compact Pill Layout */
+    .ov-card.compact {
+      width: auto;
+      min-width: 178px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .ov-card.compact .ov-score {
+      font-size: 19px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="ov-root"></div>
+  </div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const qScope = params.get('scope');
+    const qLayout = params.get('layout');
+
+    function shortPlaylist(p) {
+      if (!p || p.toLowerCase() === 'unknown') return 'LIVE';
+      return p.replace('Ranked ', '').replace('Casual ', 'Cas ').replace('Competitive ', '').slice(0, 14).toUpperCase();
+    }
+
+    function esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function render(d) {
+      const cfg = d.config || {};
+      const layout = qLayout || cfg.layout || 'standard';
+      const op = Math.max(0.4, Math.min(1, Number(cfg.opacity ?? 0.88)));
+      const showRecent = cfg.show_recent !== false;
+      const showStreak = cfg.show_streak !== false;
+
+      const wins = Number(d.wins || 0);
+      const losses = Number(d.losses || 0);
+      const decided = wins + losses;
+      const wrTxt = decided > 0 ? `${d.winrate}%` : '—';
+
+      const inMatch = Boolean(d.in_match && d.tracking_active);
+      const dotCls = inMatch ? 'match' : (d.connection_state === 'connected' ? 'conn' : '');
+      const scopeNames = { session: 'SESSION', today: 'TODAY', overall: 'ALL-TIME' };
+      const hdr = inMatch ? `LIVE · ${shortPlaylist(d.playlist)}` : (scopeNames[d.scope] || 'SESSION');
+
+      let streakHtml = '';
+      if (showStreak && Number(d.streak_len || 0) >= 2 && (d.streak_type === 'win' || d.streak_type === 'loss')) {
+        const lbl = (d.streak_type === 'win' ? 'W' : 'L') + d.streak_len;
+        streakHtml = `<span class="ov-streak ${d.streak_type}">${lbl}</span>`;
+      }
+
+      const root = document.getElementById('ov-root');
+      if (layout === 'compact') {
+        root.innerHTML = `
+          <div class="ov-card compact" style="background: rgba(9, 15, 30, ${op.toFixed(2)})">
+            <span class="dot ${dotCls}"></span>
+            <div class="ov-score"><span class="ov-w">${wins}W</span> <span class="ov-dash">–</span> <span class="ov-l">${losses}L</span></div>
+            ${streakHtml}
+            <span class="ov-wr ${decided ? '' : 'muted'}">${wrTxt}</span>
+          </div>`;
+        return;
+      }
+
+      const recent = (d.recent || []).slice(-8);
+      let bars = '';
+      if (showRecent) {
+        for (let i = 0; i < 8; i++) {
+          const r = i < recent.length ? recent[i] : '';
+          bars += `<span class="ov-bar ${esc(r)}"></span>`;
+        }
+      }
+
+      root.innerHTML = `
+        <div class="ov-card" style="background: rgba(9, 15, 30, ${op.toFixed(2)})">
+          <div class="ov-head">
+            <span class="ov-scope ${inMatch ? 'live' : ''}"><span class="dot ${dotCls}"></span>${esc(hdr)}</span>
+            <span class="ov-right">${streakHtml}<span class="ov-wr ${decided ? '' : 'muted'}">${wrTxt}</span></span>
+          </div>
+          <div class="ov-main" style="${showRecent ? '' : 'margin-bottom:0'}">
+            <div class="ov-score"><span class="ov-w">${wins}W</span> <span class="ov-dash">–</span> <span class="ov-l">${losses}L</span></div>
+            <span class="ov-games">${decided}G</span>
+          </div>
+          ${showRecent ? `<div class="ov-strip">${bars}</div>` : ''}
+        </div>`;
+    }
+
+    async function refresh() {
+      try {
+        const url = qScope ? `/api/overlay/data?scope=${encodeURIComponent(qScope)}` : '/api/overlay/data';
+        const r = await fetch(url);
+        if (r.ok) render(await r.json());
+      } catch (e) {}
+    }
+
+    refresh();
+    setInterval(refresh, 1500);
+  </script>
+</body>
+</html>
